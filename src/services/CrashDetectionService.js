@@ -1,6 +1,7 @@
 import { Accelerometer, Gyroscope } from 'expo-sensors';
-import Geolocation from 'react-native-geolocation-service';
-import SendSMS from 'react-native-sms';
+import { Platform } from 'react-native';
+import * as Location from 'expo-location';
+import * as SMS from 'expo-sms';
 
 const G_FORCE_THRESHOLD = 3.0; // 3.0G
 const TILT_THRESHOLD = 70; // 70 degrees
@@ -28,6 +29,11 @@ class CrashDetectionService {
   startMonitoring() {
     if (this.isMonitoring) return;
     this.isMonitoring = true;
+
+    if (Platform.OS === 'web') {
+      console.log('Crash detection sensors are bypassed on the web for UI testing.');
+      return;
+    }
 
     // Set update interval to 50ms as per requirements
     Accelerometer.setUpdateInterval(50);
@@ -104,30 +110,28 @@ class CrashDetectionService {
 
   static async sendEmergencyAlerts(contacts) {
     try {
-      Geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
-          
-          const message = `DARURAT! Saya mungkin mengalami kecelakaan. Ini lokasi terakhir saya: ${googleMapsUrl}`;
+      let { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        console.error('Permission to access location was denied');
+        return;
+      }
 
-          const phoneNumbers = contacts.map(c => c.phone);
-          if (phoneNumbers.length > 0) {
-            SendSMS.send({
-              body: message,
-              recipients: phoneNumbers,
-              successTypes: ['sent', 'queued'],
-              allowAndroidSendWithoutReadPermission: true
-            }, (completed, cancelled, error) => {
-              console.log('SMS status: ', { completed, cancelled, error });
-            });
-          }
-        },
-        (error) => {
-          console.error(error.code, error.message);
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
-      );
+      let location = await Location.getCurrentPositionAsync({});
+      const { latitude, longitude } = location.coords;
+      const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
+      
+      const message = `DARURAT! Saya mungkin mengalami kecelakaan. Ini lokasi terakhir saya: ${googleMapsUrl}`;
+
+      const phoneNumbers = contacts.map(c => c.phone);
+      if (phoneNumbers.length > 0) {
+        const isAvailable = await SMS.isAvailableAsync();
+        if (isAvailable) {
+          const { result } = await SMS.sendSMSAsync(phoneNumbers, message);
+          console.log('SMS status: ', result);
+        } else {
+          console.error('SMS is not available on this device');
+        }
+      }
     } catch (error) {
       console.error('Error in sendEmergencyAlerts:', error);
     }
